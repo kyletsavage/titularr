@@ -124,28 +124,44 @@ Sonarr adds series by their TVDB ID, so each series is looked up in Sonarr by it
 
 **Running on a schedule.** Titularr doesn't stay running or keep its own timer. Instead, mark the saved queries you want with `scheduled: true`, and have a scheduler (cron, a systemd timer, Airflow) run `titularr run --scheduled --apply --yes`. That runs each scheduled query in the order they appear in the config, each under a `== name ==` heading and recorded as its own run in the history. If one query fails (a search error, a failed add, more titles than its `max_adds`), the rest still run. The run ends with a line like `Scheduled queries: 3 run, 1 failed`, and exits with status 1 if any failed, so the scheduler can flag it. Without `--apply`, it previews every scheduled query.
 
-## HTTP API
+## Web page and HTTP API
 
-`titularr serve` starts a read-only HTTP API: list the saved queries, preview one, and read the run history, without a terminal. Nothing it does changes Radarr or Sonarr; adding still happens with `--apply` (or your scheduler).
+`titularr serve` starts a small web page and the HTTP API behind it. Both are **read-only by default**: list the saved queries, preview one, and read the run history and the blacklist.
+
+With `--allow-changes`, the page is also where you review a query by hand. Pick a saved query, then approve or reject each title it would add. **Add approved** shows where the titles would go (quality profile, root folder, tags) and asks before adding them. **Never show again** puts a title on the blacklist, which has its own tab. The query is searched again before adding, so a title that's been blacklisted or added in the meantime is skipped, and you're told why. Each add is recorded in the run history like an `--apply` run. `max_adds` doesn't apply, since you've reviewed the titles.
+
+**With `--allow-changes`, anyone who has the API key can add to your library.** The key is sent unencrypted over plain HTTP, so keep the server on a network you trust, or put it behind a reverse proxy with HTTPS. The page asks for the key and keeps it until you close the tab.
 
 ```bash
 # Clients must send this key in the X-Api-Key header; serve won't start without it
 export TITULARR_API_KEY=pick-a-long-random-string
 uv run titularr serve                    # http://127.0.0.1:8778
 uv run titularr serve --host 0.0.0.0     # reachable from other machines too
+uv run titularr serve --allow-changes    # add approved titles, and edit the blacklist
+```
+
+The Docker image includes the page. From a clone, build it once first (needs [Node.js](https://nodejs.org/) 22.12 or newer); without it, only the API is served:
+
+```bash
+cd web && npm ci && npm run build
 ```
 
 | Route | What it returns |
 | --- | --- |
 | `GET /api/health` | `{"status": "ok"}`; needs no key |
+| `GET /api/settings` | Whether changes are allowed |
 | `GET /api/queries` | The saved queries and their settings |
-| `GET /api/queries/{name}/preview` | Every title found, kept or dropped with the reasons, plus counts and warnings |
-| `GET /api/history?limit=20` | Recent `--apply` runs, newest first |
+| `GET /api/queries/{name}/preview` | Every title found, kept or dropped with the reasons, plus counts, warnings and how titles would be added |
+| `POST /api/queries/{name}/add` | Adds approved titles: `{"titles": [{"kind": "movie", "tmdb_id": 1}]}` (needs `--allow-changes`) |
+| `GET /api/blacklist` | The blacklist's rules |
+| `POST /api/blacklist` | Adds rules: `{"ids": [], "titles": [], "regexes": [], "note": "why"}` (needs `--allow-changes`) |
+| `DELETE /api/blacklist/{rule_id}` | Removes a rule (needs `--allow-changes`) |
+| `GET /api/history?limit=20` | Recent runs that added titles, newest first |
 | `GET /api/history/{run_id}` | One run and what it did with each title |
 
 Interactive docs are at `/docs`: click **Authorize**, enter the key, and try each route. The config file is read on each request, so edits show up without a restart (it's also checked when `serve` starts). If TMDB fails part-way through a preview, the response still has what was found so far, with `error` saying what went wrong. If Radarr or Sonarr can't be reached, the preview fails with status 502.
 
-### Running the API in Docker
+### Running it in Docker
 
 Each push to `main` publishes an image to `ghcr.io/kyletsavage/titularr`, tagged `latest` and `sha-<commit>` (pin a `sha-` tag to stay on, or go back to, one build). The image is amd64 only, and the package is private. To pull it, log in once on the server with a GitHub personal access token (classic) that has only the `read:packages` scope. GHCR doesn't accept fine-grained tokens.
 
@@ -176,7 +192,8 @@ docker compose pull && docker compose up -d   # update to the newest image
 
 Some details:
 - **The container runs as uid 1000**, so it must be able to read the mounted files. Use `user:` in the compose file if your files belong to another user.
-- **The read-only mount is enough** for the API, since it only reads the config, the history and the blacklist. To edit the blacklist, run `titularr blacklist` somewhere that can write to the folder.
+- **The read-only mount is enough** unless you allow changes, since the server then only reads the config, the history and the blacklist.
+- **To allow changes**, add `command: ["serve", "--host", "0.0.0.0", "--allow-changes"]` to the service, and drop `:ro` from the volume: the history and the blacklist are written to that folder, so the container's user must be able to write there. Without that, adding is refused, because it couldn't be recorded.
 - **The image includes the whole CLI.** For example, `docker compose run --rm titularr validate` checks the mounted config.
 
 ## A word of caution
@@ -201,11 +218,11 @@ Broad keywords can match a *lot* of titles. Review the preview first, use filter
 - [ ] More metadata sources (optional, e.g. Trakt, TVmaze, TVDB)
 - [x] Saved queries, and `run --scheduled` for any scheduler (cron, Airflow)
 - [x] Read-only HTTP API (`titularr serve`)
-- [x] Docker image for running the API as a service (published to GHCR)
+- [x] Docker image for running the web page and API as a service (published to GHCR)
 - [ ] Beyond-title search: collections, keywords, characters (e.g. every Batman movie)
 - [ ] Radarr/Sonarr lookup as a source
 - [x] Exclusion blacklist that every run respects (`titularr blacklist`)
-- [ ] Optional web UI (manual review, and editing the blacklist)
+- [x] Optional web page (manual review, and editing the blacklist)
 
 ## Contributing
 

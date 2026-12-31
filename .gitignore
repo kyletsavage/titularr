@@ -225,3 +225,7 @@ __marimo__/
 /titularr.db
 # Titularr's blacklist, likewise
 /blacklist.db
+
+# The web page: its packages, and the built copy (`npm run build` in web/)
+node_modules/
+/src/titularr/web/

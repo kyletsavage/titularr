@@ -1,0 +1,191 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f7f7, #15191a);
+  --card: light-dark(#fff, #1f2526);
+  --text: light-dark(#1b2323, #e6ebea);
+  --muted: light-dark(#566363, #9aa8a7);
+  --line: light-dark(#d5dcdb, #364041);
+  --accent: light-dark(#0f766e, #2f9e94);
+  --on-accent: light-dark(#fff, #06201d);
+  --bad: light-dark(#b42318, #ff8f85);
+  font: 16px/1.5 system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+}
+header,
+main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+}
+nav {
+  display: flex;
+  gap: 0.5rem;
+  flex: 1;
+}
+h1 {
+  font-size: 1.3rem;
+  margin: 0;
+}
+h2 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+h3 {
+  font-size: 1rem;
+  margin: 1rem 0 0.25rem;
+}
+a {
+  color: inherit;
+}
+.hint {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.error {
+  color: var(--bad);
+}
+.notice {
+  border-left: 3px solid var(--accent);
+  padding: 0.25rem 0.75rem;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.4rem 0.8rem;
+  min-width: 0;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+button.primary,
+button.approve[aria-pressed="true"],
+nav button.current {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+button.reject[aria-pressed="true"] {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+button.quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+}
+.card,
+dialog {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+}
+.sign-in {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 24rem;
+  margin: 3rem auto;
+}
+.sign-in p {
+  margin: 0;
+}
+.bar,
+.heading,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.bar,
+.heading {
+  margin: 1rem 0;
+}
+.bar input {
+  flex: 1 1 10rem;
+}
+.titles {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+}
+.titles li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.titles li.reject .what {
+  opacity: 0.55;
+}
+.what {
+  display: grid;
+  flex: 1 1 14rem;
+}
+.footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+dialog {
+  width: min(28rem, calc(100vw - 2rem));
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+dialog .actions {
+  justify-content: flex-end;
+  margin-top: 1.25rem;
+}
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.15rem 1rem;
+  margin: 0;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+}
