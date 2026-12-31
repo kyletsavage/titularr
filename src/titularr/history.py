@@ -1,6 +1,7 @@
-"""Run history: what each --apply run did with each title, kept in a SQLite file.
+"""Run history: what each run that added titles did with each one, kept in a SQLite file.
+Such runs are --apply ones, and titles approved in the web page.
 
-Only --apply runs are recorded (previews change nothing, so there's nothing to keep).
+Only those runs are recorded (previews change nothing, so there's nothing to keep).
 Each title's result is saved as soon as it's known, so a run that stops halfway still
 leaves a record of what it did.
 """
@@ -127,13 +128,17 @@ class History:
         self.close()
 
     def start_run(self, command: Command, query_text: str, query_name: str | None) -> int:
-        """Record that a run started adding titles; returns its ID."""
-        with self._db:
-            cursor = self._db.execute(
-                "INSERT INTO runs (started_at, command, query_name, query_text) "
-                "VALUES (?, ?, ?, ?)",
-                (_now(), command, query_name, query_text),
-            )
+        """Record that a run started adding titles; returns its ID. Raises HistoryError
+        if the file can't be written, so nothing is added without a record."""
+        try:
+            with self._db:
+                cursor = self._db.execute(
+                    "INSERT INTO runs (started_at, command, query_name, query_text) "
+                    "VALUES (?, ?, ?, ?)",
+                    (_now(), command, query_name, query_text),
+                )
+        except sqlite3.Error as e:
+            raise HistoryError(f"can't write run history {self.path}: {e}") from e
         assert cursor.lastrowid is not None
         return cursor.lastrowid
 

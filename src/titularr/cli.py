@@ -2,14 +2,14 @@
 
 Every command is a preview unless given --apply: then the kept movies are added to
 Radarr and the kept series to Sonarr, after asking first (--yes skips asking).
-`titularr blacklist` edits only Titularr's own blacklist file.
+`titularr blacklist` edits only Titularr's own blacklist file, and `titularr serve` is
+read-only unless given --allow-changes.
 """
 
 import logging
 import os
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 
@@ -17,20 +17,10 @@ import typer
 from pydantic import ValidationError
 
 from titularr import service
-from titularr.arr import (
-    AddResult,
-    ArrError,
-    RadarrAdd,
-    RadarrAddOptions,
-    RadarrClient,
-    SonarrAdd,
-    SonarrAddOptions,
-    SonarrClient,
-)
+from titularr.arr import ArrError, RadarrClient, SonarrClient
 from titularr.blacklist import Blacklist, BlacklistError, Rule, load_blacklist, read_rules
 from titularr.config import (
     DEFAULT_MAX_ADDS,
-    ArrSettings,
     Config,
     ConfigError,
     load_config,
@@ -483,9 +473,20 @@ def serve(
         str, typer.Option(help="Address to listen on. Use 0.0.0.0 to allow other machines.")
     ] = "127.0.0.1",
     port: Annotated[int, typer.Option(min=1, max=65535, help="Port to listen on.")] = 8778,
+    allow_changes: Annotated[
+        bool,
+        typer.Option(
+            "--allow-changes",
+            help="Let anyone with the API key add titles to Radarr and Sonarr, and edit the "
+            "blacklist. Without it, the server is read-only.",
+        ),
+    ] = False,
     config: ConfigOption = None,
 ) -> None:
-    """Start the read-only HTTP API (docs at /docs). Needs $TITULARR_API_KEY."""
+    """Start the web page and HTTP API (docs at /docs). Needs $TITULARR_API_KEY.
+
+    Read-only unless given --allow-changes.
+    """
     api_key = os.environ.get(API_KEY_ENV_VAR, "")
     if not api_key:
         _usage_error(f"set {API_KEY_ENV_VAR} to the key clients must send in the X-Api-Key header")
@@ -502,7 +503,7 @@ def serve(
 
     from titularr.api import create_app
 
-    uvicorn.run(create_app(path, api_key), host=host, port=port)
+    uvicorn.run(create_app(path, api_key, allow_changes=allow_changes), host=host, port=port)
 
 
 def _load_config(
@@ -535,13 +536,21 @@ def _preview(
     `yes`). `query_name` is the saved query being run, whose add settings apply.
     `max_adds` is the add limit for `yes` runs, and the setting's name for messages.
     """
-    targets: list[_Target] = []
+    targets: list[service.Target] = []
     if apply:
         if not yes and not _can_prompt():
             _usage_error("--apply asks before adding, but nobody can answer here; add --yes")
-        targets = [_target(kind, config, query_name) for kind in query.kinds]
+        try:
+            targets = [
+                service.make_target(
+                    kind, config, query_name, radarr=RadarrClient, sonarr=SonarrClient
+                )
+                for kind in query.kinds
+            ]
+        except service.SetupError as e:
+            _usage_error(f"--apply {e}")
         # Checked before searching too, so nothing is ever added without a record.
-        # (Any --apply has a config: _target needs one.)
+        # (Any --apply has a config: make_target needs one.)
         assert config is not None
         try:
             History.open(config.history_path).close()
@@ -615,62 +624,9 @@ def _preview(
         )
 
 
-@dataclass
-class _Target:
-    """Where kept titles of one kind are added: Radarr for movies, Sonarr for series."""
-
-    kind: Kind
-    connection: ArrSettings
-    add: RadarrAdd | SonarrAdd
-    # Set by prepare(), once the settings are checked against the app.
-    options: RadarrAddOptions | SonarrAddOptions | None = None
-
-    @property
-    def app(self) -> str:
-        return _app_name(self.kind)
-
-    def client(self) -> RadarrClient | SonarrClient:
-        client = RadarrClient if self.kind == "movie" else SonarrClient
-        return client(self.connection.url, self.connection.api_key)
-
-    # The client, settings and options always belong to the same app: all come from `kind`.
-
-    def prepare(self) -> None:
-        with self.client() as client:
-            self.options = client.prepare(self.add)
-
-    def add_one(self, client: RadarrClient | SonarrClient, tmdb_id: int) -> AddResult:
-        if self.kind == "movie":
-            return client.add_movie(tmdb_id, self.options)
-        return client.add_series(tmdb_id, self.options)
-
-
-def _target(kind: Kind, config: Config | None, query_name: str | None) -> _Target:
-    """Where --apply adds titles of this kind. Missing settings are usage errors."""
-    section = "radarr" if kind == "movie" else "sonarr"
-    connection = getattr(config, section) if config else None
-    add: RadarrAdd | SonarrAdd | None = None
-    if config is not None:
-        add = config.radarr_add(query_name) if kind == "movie" else config.sonarr_add(query_name)
-    if connection is None or add is None:
-        titles = _KIND_WORDS[kind][1]
-        if config is not None and (reason := config.unusable_reason(section)):
-            # The section is in the file, but was left out (e.g. its API key isn't set).
-            _usage_error(
-                f"--apply needs a usable {section} section in the config to add {titles}"
-                f" ({section} can't be used: {reason})"
-            )
-        _usage_error(f"--apply needs a {section} section in the config to add {titles}")
-    missing = [key for key in ("quality_profile", "root_folder") if not getattr(add, key)]
-    if missing:
-        needed = " and ".join(f"{section}.{key}" for key in missing)
-        _usage_error(f"--apply needs {needed} in the config")
-    return _Target(kind, connection, add)
-
-
 def _apply(
     kept: list[Candidate],
-    targets: list[_Target],
+    targets: list[service.Target],
     yes: bool,
     *,
     history_path: Path,
@@ -703,7 +659,7 @@ def _apply(
         raise typer.Exit(1)
 
     question = " and ".join(
-        f"{_plural(len(titles), *_KIND_WORDS[target.kind])} to {target.app}"
+        f"{_plural(len(titles), *_KIND_WORDS[target.kind])} to {_app_name(target.kind)}"
         # Tags change which release profiles apply, so they're named before adding.
         + (f" (tags: {', '.join(target.add.tags)})" if target.add.tags else "")
         for target, titles in batches
@@ -712,32 +668,26 @@ def _apply(
         print("Nothing added.")
         return
 
-    summaries = []
-    any_failed = False
+    counts: dict[Kind, dict[Result, int]] = {
+        target.kind: dict.fromkeys(("added", "exists", "not_found", "failed"), 0)
+        for target, _ in batches
+    }
+
+    def show(done: service.TitleResult) -> None:
+        counts[done.title.kind][done.result] += 1
+        described = _describe_candidate(done.title)
+        print(_result_line(done.title.kind, done.result, described, done.error))
+
     try:
-        recorded = History.open(history_path)
+        service.add_titles(
+            batches, history_path=history_path, query=query, query_name=name, on_result=show
+        )
     except HistoryError as e:
-        # Checked before searching, so this only happens if the file changed since.
+        # Checked before searching, so this only happens if the file can't be written.
         print(f"Error: {e}; nothing was added", file=sys.stderr)
         raise typer.Exit(1) from e
-    with recorded:
-        run_id = recorded.start_run("run" if name is not None else "search", query.text, name)
-        for target, titles in batches:
-            counts: dict[Result, int] = dict.fromkeys(("added", "exists", "not_found", "failed"), 0)
-            with target.client() as client:
-                for title in titles:
-                    error = None
-                    try:
-                        result: Result = target.add_one(client, title.tmdb_id)
-                    except ArrError as e:
-                        # One title failing doesn't stop the rest.
-                        result, error = "failed", str(e)
-                    recorded.record(run_id, title, result, error)
-                    counts[result] += 1
-                    print(_result_line(title.kind, result, _describe_candidate(title), error))
-            summaries.append(_app_summary(target.kind, counts))
-            any_failed = any_failed or counts["failed"] > 0
-        recorded.finish_run(run_id)
+    summaries = [_app_summary(kind, results) for kind, results in counts.items()]
+    any_failed = any(results["failed"] for results in counts.values())
     for summary in summaries:
         print(summary)
     if any_failed:
@@ -799,15 +749,8 @@ def _usage_error(message: str) -> NoReturn:
 
 
 def _why_dropped(decision: Decision) -> str:
-    if decision.status == "no_match":
-        return " (no match)"
-    if decision.status == "excluded":
-        return f" (excluded: {decision.reasons[0]})"
-    if decision.status == "filtered":
-        return f" (filtered: {'; '.join(decision.reasons)})"
-    if decision.status == "in_library":
-        return " (in library)"
-    return ""
+    reason = service.dropped_reason(decision)
+    return f" ({reason})" if reason else ""
 
 
 def _describe_candidate(c: Candidate) -> str:

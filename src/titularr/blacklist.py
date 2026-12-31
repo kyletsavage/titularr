@@ -48,6 +48,10 @@ class BlacklistError(Exception):
     """The blacklist file can't be opened or used. The message says why."""
 
 
+class UnknownRule(BlacklistError):
+    """There's no rule with a number that was to be removed."""
+
+
 @dataclass(frozen=True)
 class Rule:
     """One saved rule. `id` is its number, for removing it."""
@@ -139,7 +143,7 @@ class Blacklist:
         removed = [rule for rule in self.rules() if rule.id in wanted]
         if missing := wanted - {rule.id for rule in removed}:
             numbers = ", ".join(f"#{n}" for n in sorted(missing))
-            raise BlacklistError(f"no rule {numbers} in the blacklist; nothing was removed")
+            raise UnknownRule(f"no rule {numbers} in the blacklist; nothing was removed")
         try:
             with self._db:
                 self._db.executemany("DELETE FROM rules WHERE id = ?", [(r.id,) for r in removed])
