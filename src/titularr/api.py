@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from titularr import service
 from titularr.arr import ArrError, RadarrClient, SonarrClient
+from titularr.blacklist import BlacklistError
 from titularr.config import Config, ConfigError, load_config
 from titularr.history import Command, History, HistoryError, RecordedTitle, Result, Run
 from titularr.models import Decision, Kind
@@ -119,10 +120,12 @@ def create_app(
         summary="Preview saved title queries and read the run history (read-only).",
     )
 
+    @app.exception_handler(BlacklistError)
     @app.exception_handler(ConfigError)
     @app.exception_handler(HistoryError)
     def server_problem(request: Request, error: Exception) -> JSONResponse:
-        # A config file that broke after startup, or an unusable history file.
+        # A config file that broke after startup, or an unusable history or
+        # blacklist file.
         return JSONResponse(status_code=500, content={"detail": str(error)})
 
     @app.get("/api/health", tags=["status"])
@@ -140,7 +143,7 @@ def create_app(
         return [
             SavedQueryInfo(
                 name=name,
-                settings=saved.model_dump(mode="json", exclude={"global_exclusions"}),
+                settings=saved.model_dump(mode="json", exclude={"global_exclusions", "blacklist"}),
             )
             for name, saved in loaded.queries.items()
         ]

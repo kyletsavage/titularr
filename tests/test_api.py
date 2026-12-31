@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 from titularr import cli
 from titularr.api import create_app
 from titularr.arr import ArrError, SonarrLibrary
+from titularr.blacklist import Blacklist
+from titularr.exclusions import Exclusions
 from titularr.history import History
 from titularr.models import Candidate
 from titularr.sources.tmdb import TmdbClient
@@ -159,6 +161,7 @@ def test_lists_saved_queries_without_the_secrets(config_path, monkeypatch):
     assert settings["filters"]["min_votes"] == 50
     assert settings["scheduled"] is True
     assert "global_exclusions" not in settings
+    assert "blacklist" not in settings
 
 
 def test_preview_gives_every_decision_with_counts(config_path):
@@ -225,6 +228,24 @@ def test_config_edits_show_up_without_a_restart(config_path):
     response = api.get("/api/queries", headers=AUTH)
     assert response.status_code == 500
     assert "config.yaml" in response.json()["detail"]
+
+
+def test_preview_respects_the_blacklist(config_path, tmp_path):
+    api = client(config_path)
+    with Blacklist.open(tmp_path / "blacklist.db") as blacklist:
+        blacklist.add(Exclusions(ids={"movie:1"}))
+    body = api.get("/api/queries/christmas/preview", headers=AUTH).json()
+
+    assert body["counts"]["movie"]["excluded"] == 1
+    assert body["decisions"][0]["reasons"] == ["blacklist: id movie:1"]
+
+
+def test_an_unreadable_blacklist_fails_the_preview(config_path, tmp_path):
+    (tmp_path / "blacklist.db").write_bytes(b"not a SQLite file " * 20)
+    response = client(config_path).get("/api/queries/christmas/preview", headers=AUTH)
+
+    assert response.status_code == 500
+    assert "can't read blacklist" in response.json()["detail"]
 
 
 def test_history_without_a_file(config_path, tmp_path):

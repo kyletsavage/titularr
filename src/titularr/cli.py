@@ -2,6 +2,7 @@
 
 Every command is a preview unless given --apply: then the kept movies are added to
 Radarr and the kept series to Sonarr, after asking first (--yes skips asking).
+`titularr blacklist` edits only Titularr's own blacklist file.
 """
 
 import logging
@@ -26,6 +27,7 @@ from titularr.arr import (
     SonarrAddOptions,
     SonarrClient,
 )
+from titularr.blacklist import Blacklist, BlacklistError, Rule, load_blacklist, read_rules
 from titularr.config import (
     DEFAULT_MAX_ADDS,
     ArrSettings,
@@ -47,6 +49,12 @@ app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
 )
+
+blacklist_app = typer.Typer(
+    help="Titles that no query ever keeps: list, add and remove rules.",
+    no_args_is_help=True,
+)
+app.add_typer(blacklist_app, name="blacklist")
 
 _KIND_WORDS = {"movie": ("movie", "movies"), "series": ("series", "series")}
 
@@ -224,9 +232,12 @@ def search(
             ),
             # The config's exclusions apply to every search, ad-hoc ones included.
             global_exclusions=loaded.exclusions if loaded else Exclusions(),
+            blacklist=load_blacklist(loaded.blacklist_path) if loaded else Exclusions(),
         )
     except ValidationError as e:
         _usage_error(_describe(e))
+    except BlacklistError as e:
+        _usage_error(str(e))
 
     token = loaded.sources.tmdb.token if loaded else os.environ.get("TMDB_API_TOKEN")
     if not token:
@@ -269,10 +280,6 @@ def run_saved(
     loaded = _load_config(config, required=True)
     assert loaded is not None
     if name is not None:
-        try:
-            loaded.query(name)  # an unknown name lists the saved ones
-        except ConfigError as e:
-            _usage_error(str(e))
         _run_saved_query(loaded, name, show_dropped, apply=apply, yes=yes)
         return
 
@@ -301,8 +308,12 @@ def run_saved(
 def _run_saved_query(
     config: Config, name: str, show_dropped: bool, *, apply: bool, yes: bool
 ) -> None:
+    try:
+        query = config.query(name)  # an unknown name lists the saved ones
+    except (ConfigError, BlacklistError) as e:
+        _usage_error(str(e))
     _preview(
-        config.query(name),
+        query,
         config.sources.tmdb.token,
         show_dropped,
         config,
@@ -321,6 +332,11 @@ def validate(config: ConfigOption = None) -> None:
     assert loaded is not None
     for warning in loaded.warnings:
         print(f"WARNING: {warning}", file=sys.stderr)
+    try:
+        blacklisted = len(read_rules(loaded.blacklist_path))
+        load_blacklist(loaded.blacklist_path)
+    except BlacklistError as e:
+        _usage_error(str(e))
     names = sorted(loaded.queries)
     rules = len(loaded.exclusions.ids) + len(loaded.exclusions.titles)
     rules += len(loaded.exclusions.regexes)
@@ -330,6 +346,7 @@ def validate(config: ConfigOption = None) -> None:
     print(
         f"{path} is valid: {_plural(len(names), 'saved query', 'saved queries')}{listed}, "
         f"{_plural(rules, 'global exclusion rule', 'global exclusion rules')}, "
+        f"{_plural(blacklisted, 'blacklist rule', 'blacklist rules')}, "
         f"library check: {', '.join(apps) or 'none'}, "
         f"scheduled: {', '.join(scheduled) or 'none'}"
     )
@@ -371,6 +388,90 @@ def history(
                 )
     except HistoryError as e:
         _usage_error(str(e))
+
+
+def _blacklist_path(config: Path | None) -> Path:
+    # Only the blacklist file is used, so the TMDB/Radarr/Sonarr secrets needn't be set.
+    loaded = _load_config(config, required=True, need_secrets=False)
+    assert loaded is not None
+    return loaded.blacklist_path
+
+
+@blacklist_app.command(name="list")
+def blacklist_list(config: ConfigOption = None) -> None:
+    """List the rules, each with the number `remove` takes."""
+    try:
+        rules = read_rules(_blacklist_path(config))
+    except BlacklistError as e:
+        _usage_error(str(e))
+    if not rules:
+        print("The blacklist is empty.")
+    for rule in rules:
+        print(_describe_rule(rule))
+
+
+@blacklist_app.command(name="add")
+def blacklist_add(
+    ids: Annotated[
+        list[str] | None,
+        typer.Option("--id", metavar="KIND:ID", help="A TMDB ID, e.g. movie:1399. Repeatable."),
+    ] = None,
+    titles: Annotated[
+        list[str] | None,
+        typer.Option("--title", metavar="TEXT", help="Titles containing this text. Repeatable."),
+    ] = None,
+    regexes: Annotated[
+        list[str] | None,
+        typer.Option("--regex", metavar="PATTERN", help="Titles matching this regex. Repeatable."),
+    ] = None,
+    note: Annotated[
+        str | None, typer.Option(help="A reminder of why, saved with each rule added.")
+    ] = None,
+    config: ConfigOption = None,
+) -> None:
+    """Add rules. Every later run, and preview, leaves out the titles they match."""
+    if not (ids or titles or regexes):
+        _usage_error("give at least one --id, --title or --regex")
+    try:
+        rules = Exclusions(
+            ids=frozenset(ids or ()), titles=tuple(titles or ()), regexes=tuple(regexes or ())
+        )
+    except ValidationError as e:
+        _usage_error(_describe(e))
+    try:
+        with Blacklist.open(_blacklist_path(config)) as blacklist:
+            added, existing = blacklist.add(rules, note)
+    except BlacklistError as e:
+        _usage_error(str(e))
+    for rule in added:
+        print(f"added: {_describe_rule(rule)}")
+    for rule in existing:
+        print(f"already there: {_describe_rule(rule)}")
+
+
+@blacklist_app.command(name="remove")
+def blacklist_remove(
+    rule_ids: Annotated[
+        list[int], typer.Argument(metavar="NUMBER...", help="Rule numbers, as `list` shows them.")
+    ],
+    config: ConfigOption = None,
+) -> None:
+    """Remove rules by number. If any number doesn't exist, none are removed."""
+    path = _blacklist_path(config)
+    try:
+        if not read_rules(path):  # so removing doesn't create the file
+            _usage_error("the blacklist is empty")
+        with Blacklist.open(path) as blacklist:
+            removed = blacklist.remove(rule_ids)
+    except BlacklistError as e:
+        _usage_error(str(e))
+    for rule in removed:
+        print(f"removed: {_describe_rule(rule)}")
+
+
+def _describe_rule(rule: Rule) -> str:
+    value = rule.value if rule.type == "id" else f'"{rule.value}"'
+    return f"#{rule.id}  {rule.type} {value}" + (f"  ({rule.note})" if rule.note else "")
 
 
 API_KEY_ENV_VAR = "TITULARR_API_KEY"

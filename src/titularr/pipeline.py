@@ -39,8 +39,9 @@ class Query(BaseModel):
     (as a substring or whole word), unless `match` is "regex": then `pattern` is
     required and is what titles are matched against.
 
-    `exclusions` are this query's own; `global_exclusions` come from the config and
-    apply to every query. Both are checked, and each reason says which one applied.
+    `exclusions` are this query's own; `blacklist` (from the blacklist file) and
+    `global_exclusions` (from the config) apply to every query. All are checked, and
+    each reason says which one applied.
     """
 
     # extra="forbid": a typo like "filter" in a config file is an error, not ignored.
@@ -54,6 +55,7 @@ class Query(BaseModel):
     filters: Filters = Filters()
     exclusions: Exclusions = Exclusions()
     global_exclusions: Exclusions = Exclusions()
+    blacklist: Exclusions = Exclusions()
 
     _matcher: TitleMatcher = PrivateAttr()
 
@@ -85,11 +87,12 @@ class Query(BaseModel):
         return self._matcher.matches(candidate)
 
     def exclusion_layers(self) -> list[tuple[str, Exclusions]]:
-        """Exclusion lists in the order they're checked, each with its label.
-
-        The blacklist (SQLite + web UI, later) will be added here, first.
-        """
-        return [("global", self.global_exclusions), ("query", self.exclusions)]
+        """Exclusion lists in the order they're checked, each with its label."""
+        return [
+            ("blacklist", self.blacklist),
+            ("global", self.global_exclusions),
+            ("query", self.exclusions),
+        ]
 
 
 @dataclass(frozen=True)

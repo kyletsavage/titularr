@@ -3,9 +3,9 @@
 Titularr: a Python CLI and read-only HTTP API that finds every movie and series whose title matches a keyword (searching TMDB) and bulk-adds them to Radarr and Sonarr. Python 3.12, uv, Typer, FastAPI, httpx2.
 
 ## Most important
-- **Every command is a preview unless it has `--apply`.** Never run `--apply` against the real Radarr or Sonarr without the user's go-ahead: it adds titles to their library, and tags change what gets grabbed.
+- **Every command is a preview unless it has `--apply`** (`titularr blacklist` edits only its own local file). Never run `--apply` against the real Radarr or Sonarr without the user's go-ahead: it adds titles to their library, and tags change what gets grabbed.
 - **Titularr never creates tags.** A missing tag is an error that lists the app's real tags; keep it that way.
-- Secrets come from environment variables (`${TMDB_API_TOKEN}`, `${RADARR_API_KEY}`, `${SONARR_API_KEY}`, `TITULARR_API_KEY`). `config.yaml` and `titularr.db` are git-ignored. Never commit them, and never print a key.
+- Secrets come from environment variables (`${TMDB_API_TOKEN}`, `${RADARR_API_KEY}`, `${SONARR_API_KEY}`, `TITULARR_API_KEY`). `config.yaml`, `titularr.db` and `blacklist.db` are git-ignored. Never commit them, and never print a key.
 - Pushes to `main` publish the Docker image `ghcr.io/kyletsavage/titularr` (`latest` + `sha-<commit>`) through `.github/workflows/docker.yml`. The API on ashe runs `latest`.
 
 ## Commands
@@ -26,6 +26,7 @@ CI installs with `uv sync --locked`, so after changing dependencies, commit the 
 - `src/titularr/cli.py` is the `titularr` command and `api.py` is the HTTP API (`titularr serve`). Both are thin layers over `service.py`, which returns data and never prints, asks or exits.
 - `pipeline.py` decides what to keep, in a fixed order: match the title (`matching.py`), then `exclusions.py`, `filters.py`, the library check, then adding (`arr.py`). Every dropped title gets a short reason.
 - `config.py` handles the YAML config: `${NAME}` substitution, and unknown keys are errors. `config.example.yaml` documents every option, so update it alongside the code.
+- `blacklist.py` is the SQLite file of never-keep rules (`titularr blacklist`), checked before the config's exclusions. Runs only read it, and an unreadable file is an error, never an empty list.
 - `history.py` is the SQLite record of `--apply` runs. `sources/tmdb.py` is the TMDB source.
 - `tests/test_<module>.py` mirrors each module.
 

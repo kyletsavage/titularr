@@ -42,8 +42,14 @@ sources:
 # in this file's folder. Relative paths are from this file's folder.
 # history: titularr.db
 
+# Where the blacklist is kept: rules you edit with `titularr blacklist` instead of in this
+# file. They apply to every query, like the exclusions below. Default: blacklist.db in this
+# file's folder. Relative paths are from this file's folder.
+# blacklist: blacklist.db
+
 # Never keep these titles, in any query. Checked alongside each query's own exclusions;
-# excluded titles say which list excluded them ("global:" or "query:").
+# excluded titles say which list excluded them ("blacklist:", "global:"
+# or "query:").
 exclusions:
   ids: [movie:1399]            # movie:<tmdb id> or series:<tmdb id>
   titles: [sing-along]         # titles containing this text (ignoring case and accents)
