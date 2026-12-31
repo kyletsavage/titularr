@@ -1,6 +1,15 @@
-# Titularr: the read-only HTTP API by default (`titularr serve`), with the whole CLI
+# Titularr: the web page and HTTP API by default (`titularr serve`, read-only), with the whole CLI
 # available (`docker run <image> validate`, `run <name>`, `history`, ...).
 # Built and published to ghcr.io/kyletsavage/titularr by .github/workflows/docker.yml.
+
+# --- Web page: build web/ into /app/src/titularr/web (see web/vite.config.js) ---
+FROM node:24-slim AS web
+
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY web ./
+RUN npm run build
 
 # --- Build: install Titularr and exactly what uv.lock pins into /app/.venv ---
 FROM python:3.12-slim-trixie AS build
@@ -25,6 +34,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Then Titularr itself (hatchling needs the README and LICENSE that pyproject names).
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
+COPY --from=web /app/src/titularr/web ./src/titularr/web
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
 

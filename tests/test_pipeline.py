@@ -221,7 +221,7 @@ def test_global_layer_is_checked_first():
 
 def test_empty_layers_exclude_nothing():
     query = Query(text="christmas")
-    assert [label for label, _ in query.exclusion_layers()] == ["global", "query"]
+    assert [label for label, _ in query.exclusion_layers()] == ["blacklist", "global", "query"]
     assert decide(query, candidate()).status == "kept"
 
 
@@ -347,3 +347,9 @@ def test_decide_with_a_runtime_filter_needs_a_lookup():
 def test_runtime_filters_are_for_movies_only(kinds):
     with pytest.raises(ValidationError, match="runtime filters work for movies only"):
         Query(text="christmas", kinds=kinds, filters=Filters(runtime_max=180))
+
+
+def test_the_blacklist_is_checked_before_the_other_layers():
+    rule = Exclusions(titles=("story",))
+    query = Query(text="christmas", blacklist=rule, global_exclusions=rule, exclusions=rule)
+    assert decide(query, candidate(1)).reasons == ('blacklist: title "story"',)

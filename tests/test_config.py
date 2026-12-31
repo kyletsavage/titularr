@@ -448,3 +448,17 @@ def test_query_tags_replace_the_sections(write):
 def test_tags_must_be_a_list(write):
     with pytest.raises(ConfigError, match="radarr.tags"):
         load_config(write(MINIMAL + RADARR + "  tags: anime\n"))
+
+
+# --- the blacklist file ---
+
+
+def test_blacklist_cant_be_set_inside_a_query(write):
+    path = write(MINIMAL + "queries:\n  q:\n    text: x\n    blacklist:\n      ids: [movie:1]\n")
+    with pytest.raises(ConfigError, match="can't be set inside a query"):
+        load_config(path)
+
+
+def test_history_and_blacklist_cant_share_a_file(write):
+    with pytest.raises(ConfigError, match="must be different files"):
+        load_config(write(MINIMAL + "blacklist: titularr.db\n"))

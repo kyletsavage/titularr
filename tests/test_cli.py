@@ -555,7 +555,7 @@ def test_validate_summarizes_a_valid_config(fake_tmdb, tmp_path):
     assert out == [
         (
             "config.yaml is valid: 1 saved query (christmas-movies), 1 global exclusion rule, "
-            "library check: none, scheduled: none"
+            "0 blacklist rules, library check: none, scheduled: none"
         )
     ]
     assert fake_tmdb == []  # never contacts TMDB
@@ -731,7 +731,7 @@ def test_validate_lists_library_checks_and_warnings(fake_arr, tmp_path, monkeypa
     assert out == [
         (
             "config.yaml is valid: 0 saved queries, 0 global exclusion rules, "
-            "library check: Radarr, scheduled: none"
+            "0 blacklist rules, library check: Radarr, scheduled: none"
         )
     ]
     assert "WARNING: sonarr is in the config but can't be used" in err
@@ -1535,3 +1535,93 @@ def test_saved_query_with_runtime_filter_and_series_fails_validate(tmp_path):
 
     assert status == 2
     assert "runtime filters work for movies only" in err
+
+
+# --- blacklist ---
+
+
+def test_blacklist_add_list_and_remove(tmp_path, monkeypatch):
+    # Needs no secrets, like history.
+    monkeypatch.delenv("TMDB_API_TOKEN", raising=False)
+    write_config(tmp_path / "config.yaml", CONFIG.replace("config-token", "${TMDB_API_TOKEN}"))
+
+    assert invoke("blacklist", "list")[:2] == (0, ["The blacklist is empty."])
+    assert not (tmp_path / "blacklist.db").exists()
+
+    status, out, _ = invoke("blacklist", "add", "--id", "movie:4", "--title", "wars", "--note", "x")
+    assert status == 0
+    assert out == ["added: #1  id movie:4  (x)", 'added: #2  title "wars"  (x)']
+    assert invoke("blacklist", "add", "--id", "movie:4")[1] == [
+        "already there: #1  id movie:4  (x)"
+    ]
+    assert invoke("blacklist", "remove", "1")[:2] == (0, ["removed: #1  id movie:4  (x)"])
+    assert invoke("blacklist", "list")[1] == ['#2  title "wars"  (x)']
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["add"], "give at least one --id, --title or --regex"),
+        (["add", "--id", "1399"], "expected movie:<id> or series:<id>"),
+        (["add", "--title", "fine", "--regex", "("], "regex"),
+        (["remove", "1"], "the blacklist is empty"),
+    ],
+)
+def test_blacklist_mistakes_change_nothing(args, message, tmp_path):
+    write_config(tmp_path / "config.yaml")
+    status, _, err = invoke("blacklist", *args)
+
+    assert status == 2
+    assert message in err
+    assert not (tmp_path / "blacklist.db").exists()
+
+
+def test_run_and_search_respect_the_blacklist(fake_tmdb, tmp_path):
+    write_config(tmp_path / "config.yaml")
+    invoke("blacklist", "add", "--title", "story")
+
+    expected = f'{STORY} (excluded: blacklist: title "story")'
+    assert expected in invoke("run", "christmas-movies", "--show-dropped")[1]
+    assert expected in invoke("search", "christmas", "--show-dropped")[1]
+
+
+def test_apply_doesnt_add_blacklisted_titles(fake_tmdb, fake_radarr, tmp_path):
+    write_config(tmp_path / "config.yaml", APPLY_CONFIG)
+    requests, _ = fake_radarr
+    invoke("blacklist", "add", "--regex", ".")
+    status, out, _ = invoke(*MOVIE_SEARCH, "--apply", "--yes")
+
+    assert status == 0
+    assert out[-1] == "Nothing to add."
+    assert posted(requests) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["search", "christmas", "--kind", "movie", "--apply", "--yes"],
+        ["run", "kids", "--apply", "--yes"],
+        ["validate"],
+        ["blacklist", "list"],
+        ["blacklist", "add", "--title", "x"],
+    ],
+)
+def test_an_unreadable_blacklist_stops_before_searching(args, fake_tmdb, fake_radarr, tmp_path):
+    write_config(tmp_path / "config.yaml", APPLY_CONFIG)
+    (tmp_path / "blacklist.db").write_bytes(b"not a SQLite file " * 20)
+    requests, _ = fake_radarr
+    status, _, err = invoke(*args)
+
+    assert status == 2
+    assert "blacklist" in err
+    assert fake_tmdb == [] and posted(requests) == []
+
+
+def test_blacklist_path_is_relative_to_the_config_folder(tmp_path):
+    folder = tmp_path / "conf"
+    folder.mkdir()
+    config = write_config(folder / "titularr.yaml", CONFIG + "blacklist: never.db\n")
+    invoke("blacklist", "add", "--title", "x", "--config", str(config))
+
+    assert (folder / "never.db").exists()
+    assert "1 blacklist rule," in invoke("validate", "--config", str(config))[1][0]

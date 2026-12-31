@@ -1,4 +1,4 @@
-# Only pyproject.toml, uv.lock, README.md, LICENSE and src/ are needed to build.
+# Only pyproject.toml, uv.lock, README.md, LICENSE, src/ and web/ are needed to build.
 .git
 .github
 .claude
@@ -7,6 +7,10 @@
 .pytest_cache
 .ruff_cache
 tests
+
+# The image installs the page's packages and builds it itself.
+**/node_modules
+src/titularr/web
 
 # Local secrets and run history: never baked into an image.
 config.yaml

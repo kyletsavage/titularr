@@ -8,7 +8,7 @@ as API keys stay out of the file. See config.example.yaml.
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import yaml
 from pydantic import (
@@ -18,9 +18,11 @@ from pydantic import (
     PrivateAttr,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
 from titularr.arr import RadarrAdd, SonarrAdd
+from titularr.blacklist import load_blacklist
 from titularr.exclusions import Exclusions
 from titularr.pipeline import Query
 
@@ -28,6 +30,8 @@ CONFIG_ENV_VAR = "TITULARR_CONFIG"
 DEFAULT_CONFIG_PATH = Path("config.yaml")
 # The run history file, in the config file's folder unless `history:` says otherwise.
 DEFAULT_HISTORY_FILE = "titularr.db"
+# The blacklist file, likewise, unless `blacklist:` says otherwise.
+DEFAULT_BLACKLIST_FILE = "blacklist.db"
 # The most titles one --apply --yes run may add; more, and it adds none.
 DEFAULT_MAX_ADDS = 10
 
@@ -101,6 +105,8 @@ class Config(_Strict):
     queries: dict[str, SavedQuery] = {}
     # Where --apply runs are recorded. Relative paths are from the config file's folder.
     history: str | None = Field(default=None, min_length=1)
+    # Where the blacklist is kept. Relative paths are from the config file's folder.
+    blacklist: str | None = Field(default=None, min_length=1)
 
     # Problems that don't stop the config from loading (e.g. a radarr section that
     # can't be used). Set by load_config, not from the file.
@@ -126,6 +132,18 @@ class Config(_Strict):
         unless it's an absolute path."""
         return self._path.parent / (self.history or DEFAULT_HISTORY_FILE)
 
+    @property
+    def blacklist_path(self) -> Path:
+        """The blacklist file: `blacklist:`, or blacklist.db, beside the config file
+        unless it's an absolute path."""
+        return self._path.parent / (self.blacklist or DEFAULT_BLACKLIST_FILE)
+
+    @model_validator(mode="after")
+    def _separate_files(self) -> Self:
+        if self.history_path == self.blacklist_path:
+            raise ValueError("history and blacklist must be different files")
+        return self
+
     @field_validator("queries")
     @classmethod
     def _check_queries(cls, value: dict[str, SavedQuery]) -> dict[str, SavedQuery]:
@@ -137,16 +155,27 @@ class Config(_Strict):
                     f"query {name!r}: global exclusions belong in the top-level "
                     "'exclusions:' section, not inside a query"
                 )
+            if query.blacklist.active:
+                raise ValueError(
+                    f"query {name!r}: the blacklist can't be set inside a query; use 'exclusions:'"
+                )
         return value
 
     def query(self, name: str) -> Query:
-        """The saved query `name`, with the config's exclusions as its global layer."""
+        """The saved query `name`, with the config's exclusions as its global layer and
+        the blacklist file's rules as they are now. Raises BlacklistError if that file
+        can't be read."""
         try:
             saved = self.queries[name]
         except KeyError:
             available = ", ".join(sorted(self.queries)) or "none saved"
             raise ConfigError(f"no saved query named {name!r} (available: {available})") from None
-        return saved.model_copy(update={"global_exclusions": self.exclusions})
+        return saved.model_copy(
+            update={
+                "global_exclusions": self.exclusions,
+                "blacklist": load_blacklist(self.blacklist_path),
+            }
+        )
 
     def radarr_add(self, query_name: str | None = None) -> RadarrAdd | None:
         """How to add movies: the radarr section's settings, with the saved query's
